@@ -35,4 +35,4 @@ Her özellik kendi içinde `presentation/`, `domain/` ve `data/` katmanlarına a
 
 ## Telif
 
-Kod ve oyun tasarımı © Şule Nur Öztürk. Tüm hakları saklıdır.
+Kod ve oyun tasarımı © Şule Nur Güzel. Tüm hakları saklıdır.
