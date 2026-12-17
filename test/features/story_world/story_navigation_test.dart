@@ -259,6 +259,31 @@ void main() {
     },
   );
 
+  testWidgets('touching a door twice quickly opens its story only once', (
+    tester,
+  ) async {
+    final SemanticsHandle semantics = tester.ensureSemantics();
+    await _pump(
+      tester,
+      location: AppRoutes.worldPage(StoryWorld.prayerGarden),
+    );
+    await _advance(tester, const Duration(seconds: 1));
+
+    await tester.tap(find.bySemanticsLabel('Lila namaz kılıyor'));
+    await tester.tap(find.bySemanticsLabel('Lila namaz kılıyor'));
+    await _advance(tester, const Duration(seconds: 2));
+    expect(find.byType(StoryPlayerScreen), findsOneWidget);
+
+    // One step back is enough to reach the world page again.
+    await tester.tap(find.bySemanticsLabel('Geri dön'));
+    await _advance(tester, const Duration(seconds: 2));
+    expect(find.byType(WorldPageScreen), findsOneWidget);
+    expect(find.byType(StoryPlayerScreen), findsNothing);
+
+    await _unmount(tester);
+    semantics.dispose();
+  });
+
   testWidgets('a door can start a later chapter', (tester) async {
     final SemanticsHandle semantics = tester.ensureSemantics();
     final _App app = await _pump(
