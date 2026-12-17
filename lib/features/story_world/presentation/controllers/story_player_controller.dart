@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/settings/age_group.dart';
 import '../../../../core/settings/settings_providers.dart';
 import '../../../../shared/narration/narrator.dart';
+import '../../../../shared/narration/pausable_speech.dart';
 import '../../../awakening_sky/domain/services/scene_audio_service.dart';
 import '../../../awakening_sky/domain/services/speech_service.dart';
 import '../../../awakening_sky/presentation/providers/awakening_sky_providers.dart';
@@ -42,7 +43,7 @@ class StoryPlayerController extends Notifier<StoryPlayerState> {
   late SceneAudioService _sceneAudio;
   late StoryAudioService _recordings;
   late StoryClipService _clips;
-  late SpeechService _speech;
+  late PausableSpeech _speech;
   late Narrator _narrator;
   late Narrator _hintNarrator;
   double _pitch = SpeechService.defaultPitch;
@@ -74,7 +75,7 @@ class StoryPlayerController extends Notifier<StoryPlayerState> {
 
   @override
   StoryPlayerState build() {
-    _speech = ref.watch(speechServiceProvider);
+    _speech = PausableSpeech(ref.watch(speechServiceProvider));
     _sceneAudio = ref.watch(sceneAudioServiceProvider);
     _recordings = ref.watch(storyAudioServiceProvider);
     _clips = ref.watch(storyClipServiceProvider);
@@ -413,14 +414,20 @@ class StoryPlayerController extends Notifier<StoryPlayerState> {
     });
   }
 
-  /// The app went to the background: hints and the countdown stop, and nothing
-  /// is chosen for the child until [resume].
+  /// The app went to the background: hints and the countdown stop, Lila's
+  /// voice, clips and songs hold, and nothing is chosen for the child until
+  /// [resume].
   void pause() {
     if (!_active || _paused) return;
     _paused = true;
     _cancelAskTimers();
     if (_speakingHint != null) _background(_hintNarrator.cancel());
     _background(_sceneAudio.stop());
+    // Lila's sentence, a film clip and a song all hold where they are; the
+    // story waits for them, so nothing moves on while the app is away.
+    _background(_speech.pause());
+    _background(_clips.pause());
+    _background(_recordings.pause());
   }
 
   /// The app is back: the open question carries on from the hint it had reached
@@ -428,6 +435,10 @@ class StoryPlayerController extends Notifier<StoryPlayerState> {
   void resume() {
     if (!_active || !_paused) return;
     _paused = false;
+    // A cut sentence is said again from its start; a clip or song plays on.
+    _speech.resume();
+    _background(_clips.resume());
+    _background(_recordings.resume());
     if (!state.silent && !state.singing && !state.finished) {
       final Story story = StoryScripts.of(run.story);
       if (story.world != StoryWorld.prayerGarden && !story.id.hasSoundtrack) {

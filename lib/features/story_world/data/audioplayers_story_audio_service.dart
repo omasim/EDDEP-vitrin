@@ -33,6 +33,12 @@ class AudioplayersStoryAudioService implements StoryAudioService {
   /// must not start (or keep) its sound.
   int _generation = 0;
 
+  /// Set by [pause]: the song is held and its playing time stands still.
+  bool _paused = false;
+
+  /// Measures how long the current song has really played (not while held).
+  Stopwatch? _clock;
+
   double _levelFor(String name) =>
       name == _callToPrayer ? 1 : _songSetting().clamp(0.0, 1.0);
 
@@ -69,6 +75,8 @@ class AudioplayersStoryAudioService implements StoryAudioService {
 
     final Completer<void> done = _playing = Completer<void>();
     _playingName = name;
+    final Stopwatch clock = _clock = Stopwatch();
+    if (!_paused) clock.start();
     bool finished = false;
     StreamSubscription<void>? subscription;
     try {
@@ -88,7 +96,9 @@ class AudioplayersStoryAudioService implements StoryAudioService {
         await player.stop();
         return false;
       }
-      await done.future.timeout(maxDuration, onTimeout: () {});
+      // Started while the app was out of sight: hold it until it is back.
+      if (_paused) await player.pause();
+      await _untilPlayed(done, clock, maxDuration);
     } catch (_) {
       finished = false;
     } finally {
@@ -96,6 +106,23 @@ class AudioplayersStoryAudioService implements StoryAudioService {
       if (identical(_playing, done)) _playingName = null;
     }
     return finished && !stale();
+  }
+
+  /// Waits for [done], giving up once the song has played for [limit]. Time
+  /// held by [pause] does not count: the clock stands still meanwhile.
+  Future<void> _untilPlayed(
+    Completer<void> done,
+    Stopwatch clock,
+    Duration limit,
+  ) async {
+    while (!done.isCompleted) {
+      final Duration left = limit - clock.elapsed;
+      if (left <= Duration.zero) return;
+      await done.future.timeout(
+        _paused ? const Duration(seconds: 1) : left,
+        onTimeout: () {},
+      );
+    }
   }
 
   /// Applies the parents' song volume to a song that is playing right now.
@@ -119,6 +146,38 @@ class AudioplayersStoryAudioService implements StoryAudioService {
     } catch (_) {
       // Best effort.
     }
+  }
+
+  @override
+  Future<void> pause() async {
+    if (_disposed || _paused) return;
+    _paused = true;
+    _clock?.stop();
+    if (!_isPlaying) return;
+    try {
+      await _player?.pause();
+    } catch (_) {
+      // Best effort.
+    }
+  }
+
+  @override
+  Future<void> resume() async {
+    if (_disposed || !_paused) return;
+    _paused = false;
+    _clock?.start();
+    if (!_isPlaying) return;
+    try {
+      await _player?.resume();
+    } catch (_) {
+      // Best effort.
+    }
+  }
+
+  /// A song is under way (not finished, not stopped).
+  bool get _isPlaying {
+    final Completer<void>? playing = _playing;
+    return playing != null && !playing.isCompleted;
   }
 
   @override

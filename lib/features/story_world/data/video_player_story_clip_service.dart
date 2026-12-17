@@ -188,6 +188,12 @@ class VideoPlayerStoryClipService implements StoryClipService {
   /// when it changes must not start, and drops what it just created.
   int _generation = 0;
 
+  /// Set by [pause]: the clip is held and its playing time stands still.
+  bool _paused = false;
+
+  /// Measures how long the current clip has really played (not while held).
+  Stopwatch? _clock;
+
   Future<bool> _isBundled(String path) async {
     try {
       final AssetManifest manifest = await AssetManifest.loadFromAssetBundle(
@@ -270,6 +276,8 @@ class VideoPlayerStoryClipService implements StoryClipService {
     if (controller == null || stale()) return false;
 
     final Completer<void> done = _playing = Completer<void>();
+    final Stopwatch clock = _clock = Stopwatch();
+    if (!_paused) clock.start();
     bool finished = false;
 
     void onTick() {
@@ -294,7 +302,9 @@ class VideoPlayerStoryClipService implements StoryClipService {
         finished = false;
         return false;
       }
-      await done.future.timeout(_longest, onTimeout: () {});
+      // Started while the app was out of sight: hold it until it is back.
+      if (_paused) await controller.pause();
+      await _untilPlayed(done, clock);
     } catch (_) {
       finished = false;
     } finally {
@@ -311,6 +321,19 @@ class VideoPlayerStoryClipService implements StoryClipService {
     return finished;
   }
 
+  /// Waits for [done], giving up once the clip has played for [_longest].
+  /// Time held by [pause] does not count: the clock stands still meanwhile.
+  Future<void> _untilPlayed(Completer<void> done, Stopwatch clock) async {
+    while (!done.isCompleted) {
+      final Duration left = _longest - clock.elapsed;
+      if (left <= Duration.zero) return;
+      await done.future.timeout(
+        _paused ? const Duration(seconds: 1) : left,
+        onTimeout: () {},
+      );
+    }
+  }
+
   @override
   Widget buildView() => _ClipView(current: _current);
 
@@ -318,6 +341,38 @@ class VideoPlayerStoryClipService implements StoryClipService {
   Future<void> stop() async {
     _generation++;
     _endPlaying();
+  }
+
+  @override
+  Future<void> pause() async {
+    if (_disposed || _paused) return;
+    _paused = true;
+    _clock?.stop();
+    if (!_isPlaying) return;
+    try {
+      await _current.value?.pause();
+    } catch (_) {
+      // Best effort.
+    }
+  }
+
+  @override
+  Future<void> resume() async {
+    if (_disposed || !_paused) return;
+    _paused = false;
+    _clock?.start();
+    if (!_isPlaying) return;
+    try {
+      await _current.value?.play();
+    } catch (_) {
+      // Best effort.
+    }
+  }
+
+  /// A clip is under way (not finished, not stopped).
+  bool get _isPlaying {
+    final Completer<void>? playing = _playing;
+    return playing != null && !playing.isCompleted;
   }
 
   void _endPlaying() {

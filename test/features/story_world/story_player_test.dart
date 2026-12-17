@@ -109,6 +109,27 @@ Future<void> _unmount(WidgetTester tester) async {
 }
 
 /// A voice that always fails, like a broken text-to-speech engine.
+/// A voice whose sentences go on until the test releases them or they are
+/// stopped, like a real voice reading a long sentence.
+class _HeldSpeech extends FakeSpeech {
+  Completer<bool>? sentence;
+
+  @override
+  Future<bool> speak(String text, {double pitch = 1.1}) {
+    lines.add(text);
+    pitches.add(pitch);
+    final Completer<bool> spoken = sentence = Completer<bool>();
+    return spoken.future;
+  }
+
+  @override
+  Future<void> stop() async {
+    stops++;
+    final Completer<bool>? spoken = sentence;
+    if (spoken != null && !spoken.isCompleted) spoken.complete(false);
+  }
+}
+
 class _BrokenSpeech extends FakeSpeech {
   @override
   Future<bool> speak(String text, {double pitch = 1.1}) async {
@@ -269,6 +290,67 @@ void main() {
           h.state.dock!.used.isNotEmpty,
     );
 
+    await _unmount(tester);
+  });
+
+  testWidgets('while the app is away the call to prayer and the clip hold', (
+    tester,
+  ) async {
+    final FakeStoryAudio recordings = FakeStoryAudio(
+      available: <String>{'ezan'},
+    );
+    final FakeStoryClips clips = FakeStoryClips();
+    final _Harness h = await _open(
+      tester,
+      const StoryRun(StoryId.ezan),
+      recordings: recordings,
+      clips: clips,
+    );
+    await h.until(() => h.state.silent);
+
+    h.controller.pause();
+    await tester.pump();
+    expect(recordings.pauses, 1);
+    expect(clips.pauses, 1);
+    await tester.pump(const Duration(minutes: 1));
+    expect(h.state.silent, isTrue, reason: 'the call is still under way');
+
+    h.controller.resume();
+    await tester.pump();
+    expect(recordings.resumes, 1);
+    expect(clips.resumes, 1);
+
+    recordings.current!.complete();
+    await h.until(() => !h.state.silent);
+    await _unmount(tester);
+  });
+
+  testWidgets('a sentence cut by the app leaving is said again on return', (
+    tester,
+  ) async {
+    final _HeldSpeech speech = _HeldSpeech();
+    final _Harness h = await _open(
+      tester,
+      const StoryRun(StoryId.ezan),
+      speech: speech,
+    );
+    await h.until(() => speech.lines.isNotEmpty);
+    final String first = speech.lines.single;
+
+    h.controller.pause();
+    await tester.pump();
+    expect(speech.stops, greaterThan(0), reason: 'Lila falls silent at once');
+    await tester.pump(const Duration(minutes: 1));
+    expect(speech.lines, <String>[first], reason: 'nothing moves on meanwhile');
+
+    h.controller.resume();
+    await tester.pump();
+    expect(speech.lines, <String>[first, first]);
+
+    // The repeated sentence ends: the story carries on with the next one.
+    speech.sentence!.complete(true);
+    await h.until(() => speech.lines.length > 2);
+    expect(speech.lines.last, isNot(first));
     await _unmount(tester);
   });
 
